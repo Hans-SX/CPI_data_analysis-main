@@ -368,37 +368,44 @@ def fit_gaussian_2D(data, ls=False):
         coords = np.vstack((x.ravel(), y.ravel()))
         return coords
 
-    # def Gaussian2D(coords, A, x0, y0, sigma_x, offset=0):
-    #     x, y = coords
-    #     return A * np.exp(-(((x - x0) ** 2  + (y - y0) ** 2)/ (2 * sigma_x ** 2))) + offset
-
-    def Gaussian2D_xy(coords, A, x0, y0, sigma_x, sigma_y, offset=0):
+    def Gaussian2D(coords, A, x0, y0, sigma_x, offset=0):
         x, y = coords
-        return A * np.exp(-(((x - x0) ** 2/ (2 * sigma_x ** 2)  + (y - y0) ** 2)/ (2 * sigma_y ** 2))) + offset
+        return A * np.exp(-(((x - x0) ** 2  + (y - y0) ** 2)/ (2 * sigma_x ** 2))) + offset
     
     def init_guess(data):
         y, x = np.indices(data.shape)
         y = y - data.shape[0] // 2
         x = x - data.shape[1] // 2
         Amp_guess = data.max() - data.min()
-        y0_guess, x0_guess = np.unravel_index(np.argmax(data), data.shape)
+        x0_guess = x[np.where(data==data.max())][0]
+        y0_guess = y[np.where(data==data.max())][0]
         sigma_x_guess = 5  # Approximate width
-        sigma_y_guess = 5
         offset_guess = data.min()
-        p0 = [Amp_guess, x0_guess, y0_guess, sigma_x_guess, sigma_y_guess, offset_guess]
+        p0 = [Amp_guess, x0_guess, y0_guess, sigma_x_guess, offset_guess]
         return p0
     
     def residuals(params, data):
-        A, x0, y0, sigma_x, sigma_y, offset = params
-        model = Gaussian2D_xy(coordinate(data.shape), A, x0, y0, sigma_x, sigma_y, offset).reshape(data.shape)
+        A, x0, y0, sigma_x, offset = params
+        model = Gaussian2D(coordinate(data.shape), A, x0, y0, sigma_x, offset).reshape(data.shape)
         return (model - data).ravel()
     
     p0 = init_guess(data)
-    popt, pcov = curve_fit(Gaussian2D_xy, coordinate(data.shape), data.ravel(), p0=p0, maxfev=5000)
+    if ls:
+        result = least_squares(residuals, p0, args=(data,), loss='linear', max_nfev=5000)
+        popt = result.x
+        # pcov is not directly available from least_squares, so estimate it from the Jacobian at the solution
+        J = result.jac
+        residual_variance = np.sum(result.fun**2) / (len(data.ravel()) - len(popt))
+        pcov = np.linalg.pinv(J.T @ J) * residual_variance
 
-    Amp, x0, y0, sigma_x, sigma_y, offset = popt
-    sigma = np.sqrt(np.abs(sigma_x * sigma_y))
-    return Amp, x0, y0, sigma, offset, np.diag(pcov)[1:5], p0[1:4], pcov
+    else:
+        popt, pcov = curve_fit(Gaussian2D, coordinate(data.shape), data.ravel(), p0=p0, maxfev=5000)
+
+    Amp, x0, y0, sigma_x, offset = popt
+    # Variances of (x0, y0, sigma_x), in pixel**2.  Index order matches err[:, 0], err[:, 1], err[:, 2]
+    # in the plotting scripts.  The full 5x5 covariance (pixel units for x0, y0, sigma) is returned last.
+    var_xy_sigma = np.diag(pcov)[1:4]
+    return Amp, x0, y0, sigma_x, offset, var_xy_sigma, p0[1:3], pcov
 
 # %%
 def robust_gaussian_fit(x_data, y_data):
